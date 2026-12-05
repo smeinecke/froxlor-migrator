@@ -4,6 +4,18 @@ Findings from code review (2026-10-01). Ordered by severity.
 
 ## High severity
 
+- [x] **Customer quota units and unlimited flags were corrupted on migration.**
+  `Customers.listing` returns Froxlor's stored quota units (`diskspace` scaled
+  by 1024, `traffic` scaled by 1024*1024, negative values for unlimited), while
+  `Customers.add/update` expect API units (MB/GB) and reject values below -1.
+  The migrator copied the stored values back unchanged, so unlimited customers
+  failed with HTTP 406 and finite disk/traffic quotas were inflated. Because
+  customer listings do not expose `*_ul` input conveniences, finite quotas also
+  defaulted to unlimited. Quotas are now normalized to API units, unlimited
+  state is derived from negative stored values, positive non-multiple quotas
+  round up rather than down, and verification compares the resulting numeric
+  quota semantics instead of nonexistent `*_ul` row fields.
+
 - [x] **`database_exists="skip"` is ignored — existing DBs get overwritten.**
   `_create_database_on_target` returns `src_name` for both `"skip"` and `"update"`
   (`migration/domains.py:439-442`), then the executor unconditionally runs
@@ -66,6 +78,35 @@ Findings from code review (2026-10-01). Ordered by severity.
   10.0.0.%`, created users keep their random passwords → migrated DB logins broken.
 
 ## Medium
+
+- [x] **Standard-subdomain state was not migrated semantically.**
+  Customer rows expose `standardsubdomain` as a domain id or `0`, not as the
+  `createstdsubdomain` boolean accepted by the API. The migrator looked for the
+  boolean and defaulted to true, so customers without a standard subdomain could
+  get one on the target; verification also compared incompatible ids. Migration
+  now derives the boolean from id presence and verification compares only
+  presence/absence.
+
+- [x] **Domain-only renames did not verify or correctly complete ownership moves.**
+  Froxlor only honors `customerid`/`loginname` ownership changes on
+  `Domains.update` when `panel.allow_domain_change_customer` is enabled, and its
+  first move update resets the documentroot to the receiving customer's home.
+  The integration testbed did not enable the setting and the migrator did not
+  check ownership after the update, so a domain-only migration into another
+  customer could report
+  success while the domain remained owned by the original target customer.
+  Domain verification now checks `customerid`, moving updates are applied a
+  second time to restore the intended documentroot, and the integration testbed
+  enables Froxlor's domain-move setting.
+
+- [x] **Nested integration bootstrap cleaned the wrong bind-mount paths.**
+  Inside the docker-based bootstrap, cleanup used `/workspace/testing/...` as a
+  host path for nested `docker run -v` calls instead of `TESTING_BIND_ROOT`.
+  Stale root-owned MariaDB/customer data therefore survived repeated local runs
+  (and Docker created a stray `/workspace/testing` tree on the host), causing
+  MariaDB lock errors and install failures. Cleanup now uses the resolved host
+  bind root, and generated SSH keys are chowned back to the testing-directory
+  owner so the host user can read/copy them.
 
 - [x] Mailbox `existing` set isn't lowercased but `mailbox` is → mixed-case target
   mailboxes bypass the exists-check → duplicate `Emails.add`

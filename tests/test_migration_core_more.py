@@ -568,6 +568,23 @@ class MigratorCoreMoreTests(unittest.TestCase):
         cid = self.core._ensure_target_customer({"login": "bob", "email": "x"})
         self.assertEqual(123, cid)
 
+    def test_ensure_target_customer_applies_add_only_state_after_create(self) -> None:
+        self.core.target.list_customers.return_value = []
+        calls: list[tuple[str, dict[str, object]]] = []
+
+        def api_call(method: str, payload: dict[str, object]):
+            calls.append((method, payload))
+            if method == "Customers.add":
+                return {"customerid": 123}
+            return {}
+
+        self.core.target.call = api_call
+        cid = self.core._ensure_target_customer({"loginname": "bob", "email": "x", "deactivated": "1", "theme": "Dark"})
+
+        self.assertEqual(123, cid)
+        self.assertEqual(["Customers.add", "Customers.update"], [method for method, _ in calls])
+        self.assertEqual({"id": 123, "loginname": "bob", "deactivated": True, "theme": "Dark"}, calls[1][1])
+
     def test_ensure_target_customer_creates_new_customer_migrates_all_known_fields(self) -> None:
         self.core.target.list_customers.return_value = []
         source = {
@@ -590,27 +607,18 @@ class MigratorCoreMoreTests(unittest.TestCase):
             "custom_notes": "note",
             "custom_notes_show": "1",
             "sendpassword": "0",
-            "diskspace": "1000",
-            "diskspace_ul": "1",
-            "traffic": "2000",
-            "traffic_ul": "0",
-            "subdomains": "5",
-            "subdomains_ul": "1",
+            "diskspace": "-1024",
+            "traffic": "2097152000",
+            "subdomains": "-1",
             "emails": "10",
-            "emails_ul": "0",
-            "email_accounts": "2",
-            "email_accounts_ul": "1",
+            "email_accounts": "-1",
             "email_forwarders": "3",
-            "email_forwarders_ul": "0",
-            "email_quota": "400",
-            "email_quota_ul": "1",
+            "email_quota": "-1",
             "imap": "1",
             "pop3": "0",
-            "ftps": "2",
-            "ftps_ul": "1",
+            "ftps": "-1",
             "mysqls": "3",
-            "mysqls_ul": "0",
-            "createstdsubdomain": "1",
+            "standardsubdomain": "42",
             "phpenabled": "1",
             "allowed_phpconfigs": "[2, 3]",
             "perlenabled": "1",
@@ -643,23 +651,23 @@ class MigratorCoreMoreTests(unittest.TestCase):
                 "custom_notes": "note",
                 "custom_notes_show": True,
                 "sendpassword": False,
-                "diskspace": 1000,
+                "diskspace": -1,
                 "diskspace_ul": True,
                 "traffic": 2000,
                 "traffic_ul": False,
-                "subdomains": 5,
+                "subdomains": -1,
                 "subdomains_ul": True,
                 "emails": 10,
                 "emails_ul": False,
-                "email_accounts": 2,
+                "email_accounts": -1,
                 "email_accounts_ul": True,
                 "email_forwarders": 3,
                 "email_forwarders_ul": False,
-                "email_quota": 400,
+                "email_quota": -1,
                 "email_quota_ul": True,
                 "email_imap": True,
                 "email_pop3": False,
-                "ftps": 2,
+                "ftps": -1,
                 "ftps_ul": True,
                 "mysqls": 3,
                 "mysqls_ul": False,

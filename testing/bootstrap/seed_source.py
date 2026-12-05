@@ -1166,6 +1166,30 @@ def main() -> None:
         default_php_setting_id=php_a,
         mysql_server_id=mysql_server_id,
     )
+    api.call(
+        "Customers.update",
+        {
+            "loginname": "custepsilon",
+            "diskspace": 1000,
+            "diskspace_ul": False,
+            "traffic": 2000,
+            "traffic_ul": False,
+            "subdomains": 5,
+            "subdomains_ul": False,
+            "emails": 5,
+            "emails_ul": False,
+            "email_accounts": 5,
+            "email_accounts_ul": False,
+            "email_forwarders": 5,
+            "email_forwarders_ul": False,
+            "email_quota": 1000,
+            "email_quota_ul": False,
+            "ftps": 5,
+            "ftps_ul": False,
+            "mysqls": 5,
+            "mysqls_ul": False,
+        },
+    )
 
     cust_a_id = _to_int(_pick(customer_a, "customerid", "id", default=0))
     cust_b_id = _to_int(_pick(customer_b, "customerid", "id", default=0))

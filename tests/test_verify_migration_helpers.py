@@ -16,7 +16,6 @@ from froxlor_migrator.verify_migration import (
     _compare_customer,
     _compare_domain,
     _compare_ftp,
-    _customer_warnings,
     _dir_option_name,
     _dir_protection_name,
     _docroot_in_any_root,
@@ -190,13 +189,33 @@ class VerifyMigrationHelpersTests(unittest.TestCase):
         # Records flagged as defaults are excluded regardless of type.
         self.assertFalse(is_custom_zone_record({"record": "sub", "type": "NS", "is_default": 1}, "example.com"))
 
-    def test_customer_warnings_report_not_fail_for_add_only_fields(self) -> None:
-        # deactivated/theme are stripped from Customers.add, so mismatches are
-        # warnings, not verification failures.
-        warnings = _customer_warnings({"deactivated": 1, "theme": "Dark"}, {"deactivated": 0, "theme": "default"})
-        self.assertTrue(any("deactivated" in w for w in warnings))
-        self.assertTrue(any("theme" in w for w in warnings))
-        self.assertEqual([], _customer_warnings({"deactivated": 0, "theme": "Sparkle"}, {"deactivated": 0, "theme": "sparkle"}))
+    def test_compare_customer_checks_standard_subdomain_presence_not_id(self) -> None:
+        errors = _compare_customer({"standardsubdomain": "0"}, {"standardsubdomain": "42"})
+        self.assertTrue(any("createstdsubdomain" in error for error in errors))
+        self.assertEqual([], _compare_customer({"standardsubdomain": "7"}, {"standardsubdomain": "42"}))
+
+    def test_compare_customer_checks_deactivated_and_theme(self) -> None:
+        errors = _compare_customer({"deactivated": "1", "theme": "Dark"}, {"deactivated": "0", "theme": "default"})
+        self.assertTrue(any("deactivated" in error for error in errors))
+        self.assertTrue(any("theme" in error for error in errors))
+        self.assertEqual([], _compare_customer({"deactivated": "1", "theme": "Dark"}, {"deactivated": "1", "theme": "dark"}))
+
+    def test_compare_customer_checks_quotas_in_api_units(self) -> None:
+        source = {"diskspace": "1024000", "traffic": "2097152000", "subdomains": "5"}
+        self.assertEqual([], _compare_customer(source, dict(source)))
+        self.assertEqual([], _compare_customer({"diskspace": "1024001"}, {"diskspace": "1024500"}))
+        self.assertTrue(any(error.startswith("diskspace ") for error in _compare_customer({"diskspace": "1024001"}, {"diskspace": "1024000"})))
+
+        errors = _compare_customer(source, {"diskspace": "2048000", "traffic": "2097152000", "subdomains": "6"})
+        self.assertTrue(any(error.startswith("diskspace ") for error in errors))
+        self.assertTrue(any(error.startswith("subdomains ") for error in errors))
+        self.assertFalse(any(error.startswith("traffic ") for error in errors))
+
+    def test_compare_customer_checks_quota_unlimited_state_from_negative_values(self) -> None:
+        self.assertEqual([], _compare_customer({"diskspace": "-1024", "mysqls": "-1"}, {"diskspace": "-1024", "mysqls": "-1"}))
+        errors = _compare_customer({"diskspace": "-1024", "mysqls": "-1"}, {"diskspace": "1024000", "mysqls": "3"})
+        self.assertTrue(any(error.startswith("diskspace ") for error in errors))
+        self.assertTrue(any(error.startswith("mysqls ") for error in errors))
 
     def test_target_connect_kwargs_via_ssh_unix_socket(self) -> None:
         userdata = "\n".join([

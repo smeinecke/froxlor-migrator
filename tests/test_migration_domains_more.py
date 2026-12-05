@@ -199,6 +199,45 @@ class MigratorDomainOpsTests(unittest.TestCase):
         ops._ensure_domains(1, [{"domain": "example.com", "documentroot": "/var/www"}], {}, {}, {}, "user")
         self.assertTrue(any(m == "Domains.update" for m, _ in calls))
 
+    def test_ensure_domains_repeats_update_when_owner_changes(self) -> None:
+        calls: list[tuple[str, dict[str, object]]] = []
+        existing = {"id": 9, "domain": "example.com", "customerid": 99, "documentroot": "/var/www"}
+
+        class Target:
+            def list_domains(self, **kwargs):
+                return [existing]
+
+            def call(self, method: str, payload: dict[str, object]) -> None:
+                calls.append((method, payload))
+
+        ops = DummyDomainOps()
+        ops.target = Target()
+        ops.config.behavior.domain_exists = "update"
+        ops._get_target_domain = lambda name: existing
+        ops._verify_domain_settings = lambda domain_name, target_docroot, payload, target_domain: None
+
+        ops._ensure_domains(1, [{"domain": "example.com", "documentroot": "/var/www"}], {}, {}, {}, "user")
+
+        self.assertEqual(2, len([method for method, _ in calls if method == "Domains.update"]))
+
+    def test_verify_domain_settings_rejects_wrong_domain_owner(self) -> None:
+        existing = {"id": 9, "domain": "example.com", "customerid": 99, "documentroot": "/var/www"}
+
+        class Target:
+            def list_domains(self, **kwargs):
+                return [existing]
+
+            def call(self, method: str, payload: dict[str, object]) -> None:
+                return None
+
+        ops = DummyDomainOps()
+        ops.target = Target()
+        ops.config.behavior.domain_exists = "update"
+        ops._get_target_domain = lambda name: existing
+
+        with self.assertRaisesRegex(MigrationError, "customerid"):
+            ops._ensure_domains(1, [{"domain": "example.com", "documentroot": "/var/www"}], {}, {}, {}, "user")
+
     def test_domain_payload_includes_all_expected_fields(self) -> None:
         ops = DummyDomainOps()
         # Set up mapping so ipandport and ssl_ipandport are included

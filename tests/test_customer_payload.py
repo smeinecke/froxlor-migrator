@@ -35,6 +35,83 @@ class CustomerPayloadTests(unittest.TestCase):
         payload = migrator._customer_payload({"email": "user@example.test", "allowed_phpconfigs": "[9]"}, {1: 10})
         self.assertNotIn("allowed_phpconfigs", payload)
 
+    def test_customer_payload_converts_panel_units_to_api_units(self) -> None:
+        migrator = object.__new__(Migrator)
+        payload = migrator._customer_payload({
+            "email": "user@example.test",
+            "diskspace": "1024000",
+            "traffic": "2097152000",
+        })
+
+        self.assertEqual(1000, payload["diskspace"])
+        self.assertEqual(2000, payload["traffic"])
+        self.assertFalse(payload["diskspace_ul"])
+        self.assertFalse(payload["traffic_ul"])
+
+    def test_customer_payload_never_rounds_positive_scaled_quota_to_zero(self) -> None:
+        migrator = object.__new__(Migrator)
+        payload = migrator._customer_payload({
+            "email": "user@example.test",
+            "diskspace": "1",
+            "traffic": "1",
+        })
+
+        self.assertEqual(1, payload["diskspace"])
+        self.assertEqual(1, payload["traffic"])
+        self.assertFalse(payload["diskspace_ul"])
+        self.assertFalse(payload["traffic_ul"])
+
+        non_multiple_payload = migrator._customer_payload({"email": "user@example.test", "diskspace": "1024001", "traffic": "2097152001"})
+        self.assertEqual(1001, non_multiple_payload["diskspace"])
+        self.assertEqual(2001, non_multiple_payload["traffic"])
+
+        zero_payload = migrator._customer_payload({"email": "user@example.test", "diskspace": "0", "traffic": "0"})
+        self.assertEqual(0, zero_payload["diskspace"])
+        self.assertEqual(0, zero_payload["traffic"])
+
+    def test_customer_payload_normalizes_unlimited_panel_sentinels(self) -> None:
+        migrator = object.__new__(Migrator)
+        payload = migrator._customer_payload({
+            "email": "user@example.test",
+            "diskspace": "-1024",
+            "traffic": "-1048576",
+        })
+
+        self.assertEqual(-1, payload["diskspace"])
+        self.assertEqual(-1, payload["traffic"])
+        self.assertTrue(payload["diskspace_ul"])
+        self.assertTrue(payload["traffic_ul"])
+
+    def test_customer_payload_derives_quota_unlimited_flags_from_negative_values(self) -> None:
+        migrator = object.__new__(Migrator)
+        payload = migrator._customer_payload({
+            "email": "user@example.test",
+            "subdomains": "5",
+            "emails": "-1",
+            "email_accounts": "2",
+            "email_forwarders": "-1",
+            "email_quota": "400",
+            "ftps": "-1",
+            "mysqls": "3",
+        })
+
+        self.assertFalse(payload["subdomains_ul"])
+        self.assertTrue(payload["emails_ul"])
+        self.assertFalse(payload["email_accounts_ul"])
+        self.assertTrue(payload["email_forwarders_ul"])
+        self.assertFalse(payload["email_quota_ul"])
+        self.assertTrue(payload["ftps_ul"])
+        self.assertFalse(payload["mysqls_ul"])
+
+    def test_customer_payload_derives_createstdsubdomain_from_standard_subdomain_id(self) -> None:
+        migrator = object.__new__(Migrator)
+
+        without_stdsubdomain = migrator._customer_payload({"email": "user@example.test", "standardsubdomain": "0"})
+        with_stdsubdomain = migrator._customer_payload({"email": "user@example.test", "standardsubdomain": "42"})
+
+        self.assertFalse(without_stdsubdomain["createstdsubdomain"])
+        self.assertTrue(with_stdsubdomain["createstdsubdomain"])
+
     def test_php_map_fallback_keeps_existing_target_id(self) -> None:
         migrator = object.__new__(Migrator)
         migrator.target = SimpleNamespace(list_php_settings=lambda: [{"id": 3}, {"id": 5}])

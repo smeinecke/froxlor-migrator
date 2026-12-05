@@ -26,6 +26,7 @@ from .util import (
     ftp_username,
     is_custom_zone_record,
     mailbox_address,
+    panel_units_to_api_units,
     pick,
     relative_customer_path,
     replace_ip_tokens,
@@ -268,68 +269,55 @@ def _compare_mail(source_row: dict[str, Any], target_row: dict[str, Any]) -> lis
     return errors
 
 
+def _standard_subdomain_enabled(row: dict[str, Any]) -> int:
+    return int(bool(as_int(pick(row, "standardsubdomain", "createstdsubdomain", default=0))))
+
+
+def _quota_api_value(row: dict[str, Any], field: str, divisor: int = 1) -> int:
+    return panel_units_to_api_units(pick(row, field, default=-1), divisor)
+
+
 def _compare_customer(source_row: dict[str, Any], target_row: dict[str, Any], check_password: bool = True) -> list[str]:
     errors: list[str] = []
+    for field, divisor in (
+        ("diskspace", 1024),
+        ("traffic", 1024 * 1024),
+        ("subdomains", 1),
+        ("emails", 1),
+        ("email_accounts", 1),
+        ("email_forwarders", 1),
+        ("email_quota", 1),
+        ("ftps", 1),
+        ("mysqls", 1),
+    ):
+        src = _quota_api_value(source_row, field, divisor)
+        dst = _quota_api_value(target_row, field, divisor)
+        if src != dst:
+            errors.append(f"{field} source={src!r} target={dst!r}")
     checks = [
         (
-            "diskspace_ul",
-            as_int(pick(source_row, "diskspace_ul", default=0)),
-            as_int(pick(target_row, "diskspace_ul", default=0)),
-        ),
-        (
-            "traffic_ul",
-            as_int(pick(source_row, "traffic_ul", default=0)),
-            as_int(pick(target_row, "traffic_ul", default=0)),
-        ),
-        (
-            "subdomains_ul",
-            as_int(pick(source_row, "subdomains_ul", default=0)),
-            as_int(pick(target_row, "subdomains_ul", default=0)),
-        ),
-        (
-            "emails_ul",
-            as_int(pick(source_row, "emails_ul", default=0)),
-            as_int(pick(target_row, "emails_ul", default=0)),
-        ),
-        (
-            "email_accounts_ul",
-            as_int(pick(source_row, "email_accounts_ul", default=0)),
-            as_int(pick(target_row, "email_accounts_ul", default=0)),
-        ),
-        (
-            "email_forwarders_ul",
-            as_int(pick(source_row, "email_forwarders_ul", default=0)),
-            as_int(pick(target_row, "email_forwarders_ul", default=0)),
-        ),
-        (
-            "email_quota_ul",
-            as_int(pick(source_row, "email_quota_ul", default=0)),
-            as_int(pick(target_row, "email_quota_ul", default=0)),
-        ),
-        (
-            "ftps_ul",
-            as_int(pick(source_row, "ftps_ul", default=0)),
-            as_int(pick(target_row, "ftps_ul", default=0)),
-        ),
-        (
-            "mysqls_ul",
-            as_int(pick(source_row, "mysqls_ul", default=0)),
-            as_int(pick(target_row, "mysqls_ul", default=0)),
-        ),
-        (
             "createstdsubdomain",
-            as_int(pick(source_row, "createstdsubdomain", default=0)),
-            as_int(pick(target_row, "createstdsubdomain", default=0)),
+            _standard_subdomain_enabled(source_row),
+            _standard_subdomain_enabled(target_row),
         ),
         (
             "store_defaultindex",
             as_int(pick(source_row, "store_defaultindex", default=0)),
             as_int(pick(target_row, "store_defaultindex", default=0)),
         ),
+        (
+            "deactivated",
+            as_int(pick(source_row, "deactivated", default=0)),
+            as_int(pick(target_row, "deactivated", default=0)),
+        ),
     ]
     for field, src, dst in checks:
         if src != dst:
             errors.append(f"{field} source={src!r} target={dst!r}")
+    source_theme = str(pick(source_row, "theme", default="")).strip().lower()
+    target_theme = str(pick(target_row, "theme", default="")).strip().lower()
+    if source_theme and source_theme != target_theme:
+        errors.append(f"theme source={source_theme!r} target={target_theme!r}")
     if check_password:
         # type_2fa is the only auth field the API still exposes; `password`
         # and `data_2fa` are unset in listing/get rows and are compared via
@@ -337,25 +325,6 @@ def _compare_customer(source_row: dict[str, Any], target_row: dict[str, Any], ch
         if as_int(pick(source_row, "type_2fa", default=0)) != as_int(pick(target_row, "type_2fa", default=0)):
             errors.append(f"type_2fa source={as_int(pick(source_row, 'type_2fa', default=0))!r} target={as_int(pick(target_row, 'type_2fa', default=0))!r}")
     return errors
-
-
-def _customer_warnings(source_row: dict[str, Any], target_row: dict[str, Any]) -> list[str]:
-    """Fields that are only applied when updating an existing customer.
-
-    The migrator intentionally strips deactivated/theme on Customers.add, so a
-    mismatch for a freshly created customer is expected - report it as a
-    warning instead of failing the verification.
-    """
-    warnings: list[str] = []
-    source_deactivated = as_int(pick(source_row, "deactivated", default=0))
-    target_deactivated = as_int(pick(target_row, "deactivated", default=0))
-    if source_deactivated != target_deactivated:
-        warnings.append(f"deactivated source={source_deactivated!r} target={target_deactivated!r}")
-    source_theme = str(pick(source_row, "theme", default="")).strip().lower()
-    target_theme = str(pick(target_row, "theme", default="")).strip().lower()
-    if source_theme and source_theme != target_theme:
-        warnings.append(f"theme source={source_theme!r} target={target_theme!r}")
-    return warnings
 
 
 def _compare_subdomain(
@@ -1086,8 +1055,6 @@ def _verify_customer(
     customer_errs = _compare_customer(src_customer, dst_customer, check_password=not args.skip_password_sync)
     if not args.skip_password_sync:
         _verify_customer_secrets(report, config, src_id, dst_id, panel_query, customer_errs)
-    for warning in _customer_warnings(src_customer, dst_customer):
-        report.warn(warning)
     if customer_errs:
         report.fail("; ".join(customer_errs))
 

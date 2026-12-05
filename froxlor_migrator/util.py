@@ -22,6 +22,15 @@ def as_int(value: Any, default: int = 0) -> int:
         return default
 
 
+def panel_units_to_api_units(value: Any, divisor: int) -> int:
+    raw = as_int(value)
+    if raw < 0:
+        return -1
+    if raw == 0:
+        return 0
+    return max(1, (raw + divisor - 1) // divisor)
+
+
 def as_bool(value: Any, default: bool = False) -> bool:
     if isinstance(value, bool):
         return value

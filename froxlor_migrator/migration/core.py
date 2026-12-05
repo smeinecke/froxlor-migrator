@@ -26,6 +26,7 @@ from ..mysql_driver import query as mysql_query
 from ..mysql_tunnel import open_ssh_tunnel, open_ssh_unix_socket_tunnel
 from ..transfer import TransferRunner, remote_sudo_prefix
 from ..util import as_int, domain_name, mailbox_address, pick, relative_customer_path
+from ..util import panel_units_to_api_units as _panel_units_to_api_units
 from .types import MigrationError, ResourceRow, Selection
 
 T = TypeVar("T")
@@ -226,6 +227,15 @@ class MigratorCore:
     def _customer_payload(self, source_customer: ResourceRow, php_setting_map: dict[int, int] | None = None) -> dict[str, Any]:
         source_php_configs = self._coerce_id_list(pick(source_customer, "allowed_phpconfigs", default=[]), [])
         mapped_php_configs = sorted({php_setting_map[config_id] for config_id in source_php_configs if php_setting_map and config_id in php_setting_map})
+        diskspace = as_int(pick(source_customer, "diskspace", default=-1024))
+        traffic = as_int(pick(source_customer, "traffic", default=-1048576))
+        subdomains = as_int(pick(source_customer, "subdomains", default=-1))
+        emails = as_int(pick(source_customer, "emails", default=-1))
+        email_accounts = as_int(pick(source_customer, "email_accounts", default=-1))
+        email_forwarders = as_int(pick(source_customer, "email_forwarders", default=-1))
+        email_quota = as_int(pick(source_customer, "email_quota", default=-1))
+        ftps = as_int(pick(source_customer, "ftps", default=-1))
+        mysqls = as_int(pick(source_customer, "mysqls", default=-1))
         payload = {
             "email": str(pick(source_customer, "email", default="migration@example.invalid")),
             "name": str(pick(source_customer, "name", "lastname", default="Migrated")),
@@ -246,27 +256,27 @@ class MigratorCore:
             "custom_notes_show": bool(as_int(pick(source_customer, "custom_notes_show", default=0))),
             "sendpassword": False,
             "deactivated": bool(as_int(pick(source_customer, "deactivated", default=0))),
-            "diskspace": as_int(pick(source_customer, "diskspace", default=-1024)),
-            "diskspace_ul": bool(as_int(pick(source_customer, "diskspace_ul", default=1))),
-            "traffic": as_int(pick(source_customer, "traffic", default=-1048576)),
-            "traffic_ul": bool(as_int(pick(source_customer, "traffic_ul", default=1))),
-            "subdomains": as_int(pick(source_customer, "subdomains", default=-1)),
-            "subdomains_ul": bool(as_int(pick(source_customer, "subdomains_ul", default=1))),
-            "emails": as_int(pick(source_customer, "emails", default=-1)),
-            "emails_ul": bool(as_int(pick(source_customer, "emails_ul", default=1))),
-            "email_accounts": as_int(pick(source_customer, "email_accounts", default=-1)),
-            "email_accounts_ul": bool(as_int(pick(source_customer, "email_accounts_ul", default=1))),
-            "email_forwarders": as_int(pick(source_customer, "email_forwarders", default=-1)),
-            "email_forwarders_ul": bool(as_int(pick(source_customer, "email_forwarders_ul", default=1))),
-            "email_quota": as_int(pick(source_customer, "email_quota", default=-1)),
-            "email_quota_ul": bool(as_int(pick(source_customer, "email_quota_ul", default=1))),
+            "diskspace": _panel_units_to_api_units(diskspace, 1024),
+            "diskspace_ul": diskspace < 0,
+            "traffic": _panel_units_to_api_units(traffic, 1024 * 1024),
+            "traffic_ul": traffic < 0,
+            "subdomains": subdomains,
+            "subdomains_ul": subdomains < 0,
+            "emails": emails,
+            "emails_ul": emails < 0,
+            "email_accounts": email_accounts,
+            "email_accounts_ul": email_accounts < 0,
+            "email_forwarders": email_forwarders,
+            "email_forwarders_ul": email_forwarders < 0,
+            "email_quota": email_quota,
+            "email_quota_ul": email_quota < 0,
             "email_imap": bool(as_int(pick(source_customer, "imap", "email_imap", default=0))),
             "email_pop3": bool(as_int(pick(source_customer, "pop3", "email_pop3", default=0))),
-            "ftps": as_int(pick(source_customer, "ftps", default=-1)),
-            "ftps_ul": bool(as_int(pick(source_customer, "ftps_ul", default=1))),
-            "mysqls": as_int(pick(source_customer, "mysqls", default=-1)),
-            "mysqls_ul": bool(as_int(pick(source_customer, "mysqls_ul", default=1))),
-            "createstdsubdomain": bool(as_int(pick(source_customer, "createstdsubdomain", default=1))),
+            "ftps": ftps,
+            "ftps_ul": ftps < 0,
+            "mysqls": mysqls,
+            "mysqls_ul": mysqls < 0,
+            "createstdsubdomain": bool(as_int(pick(source_customer, "standardsubdomain", "createstdsubdomain", default=1))),
             "phpenabled": bool(as_int(pick(source_customer, "phpenabled", default=1))),
             "perlenabled": bool(as_int(pick(source_customer, "perlenabled", default=0))),
             "dnsenabled": bool(as_int(pick(source_customer, "dnsenabled", default=0))),
@@ -334,6 +344,20 @@ class MigratorCore:
             raise MigrationError(f"Failed to create target customer via API: {exc}") from exc
         customer_id = as_int(pick(data or {}, "customerid", "id", default=0))
         if customer_id:
+            state_payload: dict[str, Any] = {}
+            if payload.get("deactivated"):
+                state_payload["deactivated"] = True
+            if payload.get("theme"):
+                state_payload["theme"] = payload["theme"]
+            if state_payload:
+                self.target.call(
+                    "Customers.update",
+                    {
+                        "id": customer_id,
+                        "loginname": str(pick(data or {}, "loginname", "login", default=add_payload["new_loginname"])),
+                        **state_payload,
+                    },
+                )
             return customer_id
         existing = self._find_target_customer(source_customer)
         if existing:

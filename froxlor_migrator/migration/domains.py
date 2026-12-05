@@ -298,6 +298,7 @@ class MigratorDomainOps:
 
     def _domain_comparisons(self, target_docroot: str, payload: dict[str, Any], target_domain: ResourceRow) -> list[tuple[str, Any, Any]]:
         return [
+            ("customerid", as_int(payload["customerid"]), as_int(pick(target_domain, "customerid", default=0))),
             ("documentroot", target_docroot, pick(target_domain, "documentroot", default="")),
             ("specialsettings", payload["specialsettings"], pick(target_domain, "specialsettings", default="")),
             ("ssl_specialsettings", payload["ssl_specialsettings"], pick(target_domain, "ssl_specialsettings", default="")),
@@ -379,6 +380,7 @@ class MigratorDomainOps:
             if not domain_name:
                 continue
 
+            prior_customerid = 0
             if domain_name in existing_domains:
                 if self.config.behavior.domain_exists == "fail":
                     raise MigrationError(f"Target domain already exists: {domain_name}")
@@ -388,6 +390,7 @@ class MigratorDomainOps:
                 if not existing:
                     raise MigrationError(f"Target domain lookup failed: {domain_name}")
                 domain_id = as_int(pick(existing, "id", default=0))
+                prior_customerid = as_int(pick(existing, "customerid", default=0))
             else:
                 try:
                     # Domains.add returns the Domains.get result — a complete row.
@@ -400,14 +403,14 @@ class MigratorDomainOps:
                     raise MigrationError(f"Could not find created target domain: {domain_name}")
                 domain_id = as_int(pick(created, "id", default=0))
 
-            updated = self.target.call(
-                "Domains.update",
-                {
-                    "id": domain_id,
-                    "domainname": domain_name,
-                    **base_payload,
-                },
-            )
+            update_payload = {
+                "id": domain_id,
+                "domainname": domain_name,
+                **base_payload,
+            }
+            updated = self.target.call("Domains.update", update_payload)
+            if prior_customerid and prior_customerid != target_customer_id:
+                updated = self.target.call("Domains.update", update_payload)
 
             # Domains.update returns a fresh Domains.get row — no extra fetch.
             target_domain = self._remember_target_domain(updated) or self._get_target_domain(domain_name)

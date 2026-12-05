@@ -43,18 +43,22 @@ cp "$ROOT_DIR/ssh/id_ed25519.pub" "$ROOT_DIR/ssh/authorized_keys"
 chmod 600 "$ROOT_DIR/ssh/id_ed25519"
 chmod 600 "$ROOT_DIR/ssh/authorized_keys"
 chmod 644 "$ROOT_DIR/ssh/id_ed25519.pub"
+if [[ "${BOOTSTRAP_IN_DOCKER:-0}" == "1" ]]; then
+	testing_owner="$(stat -c '%u:%g' "$ROOT_DIR")"
+	chown "$testing_owner" "$ROOT_DIR/ssh/id_ed25519" "$ROOT_DIR/ssh/authorized_keys" "$ROOT_DIR/ssh/id_ed25519.pub"
+fi
 
 docker compose down -v --remove-orphans
 
 # Ensure stale/corrupt bind-mounted MariaDB files do not survive restarts.
-docker run --rm -v "$ROOT_DIR/data/source/db:/mnt" alpine:3.21 sh -lc 'rm -rf /mnt/* /mnt/.[!.]* /mnt/..?* 2>/dev/null || true'
-docker run --rm -v "$ROOT_DIR/data/target/db:/mnt" alpine:3.21 sh -lc 'rm -rf /mnt/* /mnt/.[!.]* /mnt/..?* 2>/dev/null || true'
-docker run --rm -v "$ROOT_DIR/data/source/db:/mnt" alpine:3.21 sh -lc 'chmod -R 0777 /mnt'
-docker run --rm -v "$ROOT_DIR/data/target/db:/mnt" alpine:3.21 sh -lc 'chmod -R 0777 /mnt'
+docker run --rm -v "$TESTING_BIND_ROOT/data/source/db:/mnt" alpine:3.21 sh -lc 'rm -rf /mnt/* /mnt/.[!.]* /mnt/..?* 2>/dev/null || true'
+docker run --rm -v "$TESTING_BIND_ROOT/data/target/db:/mnt" alpine:3.21 sh -lc 'rm -rf /mnt/* /mnt/.[!.]* /mnt/..?* 2>/dev/null || true'
+docker run --rm -v "$TESTING_BIND_ROOT/data/source/db:/mnt" alpine:3.21 sh -lc 'chmod -R 0777 /mnt'
+docker run --rm -v "$TESTING_BIND_ROOT/data/target/db:/mnt" alpine:3.21 sh -lc 'chmod -R 0777 /mnt'
 
 # Start each bootstrap from clean customer content directories as well.
-docker run --rm -v "$ROOT_DIR/data/source/customers:/mnt" alpine:3.21 sh -lc 'rm -rf /mnt/* /mnt/.[!.]* /mnt/..?* 2>/dev/null || true'
-docker run --rm -v "$ROOT_DIR/data/target/customers:/mnt" alpine:3.21 sh -lc 'rm -rf /mnt/* /mnt/.[!.]* /mnt/..?* 2>/dev/null || true'
+docker run --rm -v "$TESTING_BIND_ROOT/data/source/customers:/mnt" alpine:3.21 sh -lc 'rm -rf /mnt/* /mnt/.[!.]* /mnt/..?* 2>/dev/null || true'
+docker run --rm -v "$TESTING_BIND_ROOT/data/target/customers:/mnt" alpine:3.21 sh -lc 'rm -rf /mnt/* /mnt/.[!.]* /mnt/..?* 2>/dev/null || true'
 
 docker compose up -d --build --force-recreate source-db target-db source-froxlor target-froxlor
 "$SCRIPT_DIR/install_wizard.sh"
@@ -66,7 +70,7 @@ for svc_db in source-db target-db; do
 		source-db) db_user="${SOURCE_DB_ROOT_USER:-root}"; db_pass="${SOURCE_DB_ROOT_PASSWORD:-source-root}"; db_name="${SOURCE_DB_NAME:-froxlor}" ;;
 		target-db) db_user="${TARGET_DB_ROOT_USER:-root}"; db_pass="${TARGET_DB_ROOT_PASSWORD:-target-root}"; db_name="${TARGET_DB_NAME:-froxlor}" ;;
 	esac
-	docker compose exec -T "$svc_db" sh -lc "MYSQL_PWD='${db_pass}' mariadb -u'${db_user}' '${db_name}' -e \"UPDATE panel_settings SET value='1' WHERE (settinggroup='mail' AND varname='enable_allow_sender') OR (settinggroup='system' AND varname IN ('dnsenabled','exportenabled','bind_enable','leenabled'))\""
+	docker compose exec -T "$svc_db" sh -lc "MYSQL_PWD='${db_pass}' mariadb -u'${db_user}' '${db_name}' -e \"UPDATE panel_settings SET value='1' WHERE (settinggroup='mail' AND varname='enable_allow_sender') OR (settinggroup='system' AND varname IN ('dnsenabled','exportenabled','bind_enable','leenabled')) OR (settinggroup='panel' AND varname='allow_domain_change_customer')\""
 	docker compose exec -T "$svc_db" sh -lc "MYSQL_PWD='${db_pass}' mariadb -u'${db_user}' '${db_name}' -e \"UPDATE panel_settings SET value='0' WHERE settinggroup='system' AND varname='le_domain_dnscheck'\""
 done
 
